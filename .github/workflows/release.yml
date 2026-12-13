@@ -477,6 +477,10 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.final_version_string }}
 
+      - name: Install unzip (Windows)
+        if: matrix.target == 'windows'
+        run: choco install unzip -y
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
