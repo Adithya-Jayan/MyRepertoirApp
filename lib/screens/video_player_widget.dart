@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 import '../utils/app_logger.dart';
 
 import 'package:repertoire/l10n/l10n.dart';
+import 'package:repertoire/utils/media_playback_settings.dart';
 
 /// A widget that provides video playback functionality with advanced controls.
 class VideoPlayerWidget extends StatefulWidget {
@@ -50,12 +51,28 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget> {
   StreamSubscription? _positionSubscription;
   StreamSubscription? _playingSubscription;
 
+  String get _currentMediaItemId =>
+      widget.musicPiece.mediaItems[widget.mediaItemIndex].id;
+
   @override
   void initState() {
     super.initState();
     _enableWakelock();
     _initializeBookmarks();
     _initializePlayer().then((_) => _loadSettings());
+  }
+
+  @override
+  void didUpdateWidget(VideoPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mediaItemIndex < oldWidget.musicPiece.mediaItems.length) {
+      final oldMediaId =
+          oldWidget.musicPiece.mediaItems[oldWidget.mediaItemIndex].id;
+      if (oldMediaId != _currentMediaItemId) {
+        _initializeBookmarks();
+        _loadSettings();
+      }
+    }
   }
 
   void _enableWakelock() {
@@ -113,11 +130,21 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget> {
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedSpeed =
-          prefs.getDouble('video_playback_speed_${widget.musicPiece.id}') ??
-          1.0;
-      final savedPitch =
-          prefs.getDouble('video_pitch_${widget.musicPiece.id}') ?? 0.0;
+      final mediaId = _currentMediaItemId;
+      final savedSpeed = MediaPlaybackSettings.getDouble(
+        prefs,
+        prefix: MediaPlaybackSettings.videoSpeedPrefix,
+        mediaItemId: mediaId,
+        musicPieceId: widget.musicPiece.id,
+        defaultValue: 1.0,
+      );
+      final savedPitch = MediaPlaybackSettings.getDouble(
+        prefs,
+        prefix: MediaPlaybackSettings.videoPitchPrefix,
+        mediaItemId: mediaId,
+        musicPieceId: widget.musicPiece.id,
+        defaultValue: 0.0,
+      );
 
       if (mounted) {
         setState(() {
@@ -138,11 +165,19 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget> {
   Future<void> _saveSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(
-        'video_playback_speed_${widget.musicPiece.id}',
-        _playbackSpeed,
+      final mediaId = _currentMediaItemId;
+      await MediaPlaybackSettings.setDouble(
+        prefs,
+        prefix: MediaPlaybackSettings.videoSpeedPrefix,
+        mediaItemId: mediaId,
+        value: _playbackSpeed,
       );
-      await prefs.setDouble('video_pitch_${widget.musicPiece.id}', _pitch);
+      await MediaPlaybackSettings.setDouble(
+        prefs,
+        prefix: MediaPlaybackSettings.videoPitchPrefix,
+        mediaItemId: mediaId,
+        value: _pitch,
+      );
     } catch (e) {
       AppLogger.log('Error saving video settings: $e');
     }
@@ -297,6 +332,7 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget> {
           )
           .then((_) {
             SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+            _loadSettings();
           });
     }
   }

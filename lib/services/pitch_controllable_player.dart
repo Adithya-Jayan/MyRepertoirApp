@@ -48,12 +48,18 @@ class PitchControllablePlayer {
     await _handler!.player.setSpeed(speed);
   }
 
-  Future<void> setUrl(String url, {String? title, String? artist, Uri? artUri}) async {
+  Future<void> setUrl(
+    String url, {
+    String? mediaItemId,
+    String? title,
+    String? artist,
+    Uri? artUri,
+  }) async {
     if (_handler == null) return;
     
     // Update notification info first so it's ready when duration is available
     final item = MediaItem(
-      id: url,
+      id: mediaItemId ?? url,
       title: title ?? url.split('/').last,
       artist: artist,
       artUri: artUri,
@@ -62,6 +68,9 @@ class PitchControllablePlayer {
 
     await _handler!.setUrl(url);
   }
+
+  /// Returns the currently loaded audio [MediaItem.id], if any.
+  String? get currentMediaId => _handler?.mediaItem.value?.id;
 
   Future<void> play() async => _handler?.play();
   Future<void> pause() async => _handler?.pause();

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'dart:async';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:repertoire/services/pitch_controllable_player.dart'; // Import the new player
+import 'package:repertoire/utils/media_playback_settings.dart';
 import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/app_logger.dart';
@@ -50,15 +51,36 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
   double? _dragValue;
   Duration? _targetSeekPosition;
 
+  String get _currentMediaItemId =>
+      widget.musicPiece.mediaItems[widget.mediaItemIndex].id;
+
+  bool get _isCurrentlyLoadedInPlayer =>
+      _player.currentMediaId == _currentMediaItemId;
+
   @override
   void initState() {
     super.initState();
-    final currentMediaId =
-        widget.musicPiece.mediaItems[widget.mediaItemIndex].id;
+    final currentMediaId = _currentMediaItemId;
     _bookmarks = widget.musicPiece.bookmarks
         .where((b) => b.mediaItemId == currentMediaId || b.mediaItemId == null)
         .toList();
     _playerInitFuture = _initializeSequence();
+  }
+
+  @override
+  void didUpdateWidget(AudioPlayerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mediaItemIndex < oldWidget.musicPiece.mediaItems.length) {
+      final oldMediaId =
+          oldWidget.musicPiece.mediaItems[oldWidget.mediaItemIndex].id;
+      final newMediaId = _currentMediaItemId;
+      if (oldMediaId != newMediaId) {
+        _bookmarks = widget.musicPiece.bookmarks
+            .where((b) => b.mediaItemId == newMediaId || b.mediaItemId == null)
+            .toList();
+        _loadSettings();
+      }
+    }
   }
 
   Future<void> _playAudio(bool isMyAudio) async {
@@ -204,9 +226,22 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
 
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
+    final mediaId = _currentMediaItemId;
 
-    final speed = prefs.getDouble('audio_speed_${widget.musicPiece.id}') ?? 1.0;
-    final pitch = prefs.getDouble('audio_pitch_${widget.musicPiece.id}') ?? 0.0;
+    final speed = MediaPlaybackSettings.getDouble(
+      prefs,
+      prefix: MediaPlaybackSettings.audioSpeedPrefix,
+      mediaItemId: mediaId,
+      musicPieceId: widget.musicPiece.id,
+      defaultValue: 1.0,
+    );
+    final pitch = MediaPlaybackSettings.getDouble(
+      prefs,
+      prefix: MediaPlaybackSettings.audioPitchPrefix,
+      mediaItemId: mediaId,
+      musicPieceId: widget.musicPiece.id,
+      defaultValue: 0.0,
+    );
 
     if (mounted) {
       setState(() {
@@ -215,31 +250,42 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
       });
     }
 
-    // Apply settings to the audio player
-    try {
-      await _player.setSpeed(_speed);
-      await _player.setPitch(_pitch); // Directly set semitones
+    // Only apply to the shared singleton player if this widget's audio is loaded
+    if (_isCurrentlyLoadedInPlayer) {
+      try {
+        await _player.setSpeed(_speed);
+        await _player.setPitch(_pitch); // Directly set semitones
+        AppLogger.log(
+          'AudioPlayerWidget: Settings loaded and applied - Speed: $_speed, Pitch: $_pitch',
+        );
+      } catch (e) {
+        AppLogger.log('AudioPlayerWidget: Error applying settings: $e');
+      }
+    } else {
       AppLogger.log(
         'AudioPlayerWidget: Settings loaded - Speed: $_speed, Pitch: $_pitch',
       );
-    } catch (e) {
-      AppLogger.log('AudioPlayerWidget: Error applying settings: $e');
     }
   }
 
   /// Saves the current speed and pitch settings to [SharedPreferences].
   Future<void> _saveSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(
-      'audio_speed_${widget.musicPiece.id}',
-      _speed,
+    final mediaId = _currentMediaItemId;
+    await MediaPlaybackSettings.setDouble(
+      prefs,
+      prefix: MediaPlaybackSettings.audioSpeedPrefix,
+      mediaItemId: mediaId,
+      value: _speed,
     ); // Save current playback speed.
-    await prefs.setDouble(
-      'audio_pitch_${widget.musicPiece.id}',
-      _pitch,
+    await MediaPlaybackSettings.setDouble(
+      prefs,
+      prefix: MediaPlaybackSettings.audioPitchPrefix,
+      mediaItemId: mediaId,
+      value: _pitch,
     ); // Save current pitch setting.
     AppLogger.log(
-      'AudioPlayerWidget: Settings saved - Speed: $_speed, Pitch: $_pitch',
+      'AudioPlayerWidget: Settings saved for $mediaId - Speed: $_speed, Pitch: $_pitch',
     );
   }
 
@@ -337,6 +383,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
 
       await _player.setUrl(
         audioPath,
+        mediaItemId: audioMediaItem.id,
         title: widget.musicPiece.title,
         artist: widget.musicPiece.artistComposer,
         artUri: artUri,
@@ -378,7 +425,10 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
     _saveBookmarks(); // Save bookmarks when the widget is disposed.
     _skipTimer?.cancel();
     _delayTimer?.cancel();
-    _player.dispose();
+    // Only stop the shared singleton player if this widget's audio is loaded
+    if (_isCurrentlyLoadedInPlayer) {
+      _player.dispose();
+    }
     super.dispose();
   }
 
@@ -387,7 +437,6 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final audioMediaItem = widget.musicPiece.mediaItems[widget.mediaItemIndex];
-    final myAudioPath = audioMediaItem.pathOrUrl;
 
     return FutureBuilder<void>(
       future: _playerInitFuture,
@@ -435,9 +484,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget> {
           builder: (context, mediaItemSnapshot) {
             final currentMediaId = mediaItemSnapshot.data?.id;
             // Check if this widget is the one currently loaded in the player
-            // Note: The ID in AudioService might be URI encoded or raw depending on implementation.
-            // PitchControllablePlayer sets ID = url.
-            final isMyAudio = currentMediaId == myAudioPath;
+            final isMyAudio = currentMediaId == audioMediaItem.id;
 
             return Column(
               mainAxisSize: MainAxisSize.min,
